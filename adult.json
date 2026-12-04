@@ -81,15 +81,6 @@
    "filterable": 1
   },
   {
-   "key": "adult10",
-   "name": "鲨鱼资源",
-   "type": 1,
-   "api": "https://shayuzy1.com/api.php/provide/vod/",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 1
-  },
-  {
    "key": "adult11",
    "name": "91麻豆",
    "type": 3,
