@@ -211,6 +211,16 @@
    "quickSearch": 1,
    "filterable": 1,
    "timeout": 30
+  },
+  {
+   "key": "heiliao",
+   "name": "黑料网",
+   "type": 3,
+   "api": "https://ytzl1258.github.io/tvbox/heiliao.py",
+   "searchable": 1,
+   "quickSearch": 1,
+   "filterable": 1,
+   "timeout": 30
   }
  ],
  "lives": [],
