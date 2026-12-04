@@ -201,6 +201,16 @@
    "filterable": 1,
    "ext": "https://apilsbzy1.com/api.php/provide/vod/",
    "timeout": 30
+  },
+  {
+   "key": "adult17",
+   "name": "极客影视",
+   "type": 3,
+   "api": "https://ytzl1258.github.io/tvbox/jike.py",
+   "searchable": 1,
+   "quickSearch": 1,
+   "filterable": 1,
+   "timeout": 30
   }
  ],
  "lives": [],
