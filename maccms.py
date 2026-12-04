@@ -128,6 +128,28 @@ def _page_num(pg):
         return 1
 
 
+# 失效图床 -> 可用图床 的域名替换（key=失效域名，value=可用域名）。
+# 实测失效域名的图片路径在可用图床上原样存在，仅域名不同。
+_PIC_HOST_REPLACE = {
+    "www.jkuntupiaxxzz.com": "hltp.heiliaozyimg.com",   # 黑色影视 中文字幕/日本有码 封面
+}
+
+
+def _fix_pic(url):
+    """把失效图床域名替换为可用图床，保留路径不变。"""
+    url = str(url or "").strip()
+    if not url:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        new = _PIC_HOST_REPLACE.get(parts.netloc.lower())
+        if new:
+            return urllib.parse.urlunsplit((parts.scheme, new, parts.path, parts.query, parts.fragment))
+    except Exception:
+        pass
+    return url
+
+
 def _cards(data):
     items = []
     for it in data.get("list") or []:
@@ -140,7 +162,7 @@ def _cards(data):
         items.append({
             "vod_id": vid,
             "vod_name": name[:240],
-            "vod_pic": str(it.get("vod_pic") or "").strip(),
+            "vod_pic": _fix_pic(it.get("vod_pic")),
             "vod_remarks": str(it.get("vod_remarks") or "").strip()[:60],
         })
     return items
@@ -345,7 +367,7 @@ class Spider:
         vod = {
             "vod_id": aid,
             "vod_name": str(it.get("vod_name") or "").strip()[:240],
-            "vod_pic": str(it.get("vod_pic") or "").strip(),
+            "vod_pic": _fix_pic(it.get("vod_pic")),
             "vod_remarks": str(it.get("vod_remarks") or "").strip()[:60],
             "vod_year": str(it.get("vod_year") or "").strip()[:10],
             "vod_area": str(it.get("vod_area") or "").strip()[:20],
