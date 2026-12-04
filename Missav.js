@@ -73,16 +73,17 @@ const store = name => ({
 //       "readers": "https://r.jina.ai/,https://r.jina.ai/http://", "reader": "https://r.jina.ai/", "quality": "1080p"}
 
 const DEFAULT_SITE = 'https://missav.live/dm247/cn';
-// 多个阅读代理备选：直连被 Cloudflare 拦时逐个尝试。r.jina.ai 在主网络常被限流，故补几个公共镜像。
+// 阅读代理备选：直连被 Cloudflare 拦或直连网络不通时逐个尝试。
+// 末尾带 ?url= / ?quest= 的前缀会把目标地址 URL 编码后附加；其余前缀直接拼接完整目标地址。
+// 这些是应用层公共代理，App 走不走系统代理都不影响它们自身的可达性——这正是「直连也能用」的关键。
 const DEFAULT_READERS = [
-    'https://r.jina.ai/',
-    'https://r.jina.ai/http://',
-    'https://r.jina.ai/https://',
+    'https://r.jina.ai/',                       // jina reader，返回 HTML（带 x-respond-with: html）
+    'https://api.allorigins.win/raw?url=',      // allorigins，返回原始 HTML
+    'https://api.codetabs.com/v1/proxy?quest=', // codetabs，返回原始内容
+    'https://corsproxy.io/?',                   // corsproxy，返回原始内容
 ];
-// 其他公共阅读代理（在 ext.readers 里可自行加入，逗号分隔）：
-//   https://r.jina.ai/            https://r.jina.ai/http://        https://r.jina.ai/https://
-//   https://urlscan.io/view/       https://api.allorigins.win/raw?url=
-// 规则：reader 前缀直接拼在目标 URL 前；r.jina.ai 的 http/https 变体用于应对协议被拦截的情况。
+// 可在 ext.readers 用逗号分隔覆盖，末尾 '-'/none/off/direct 表示关闭阅读代理。
+// 若某个代理在你网络下可达但被限流，把它单独放到 ext.readers 第一位即可。
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const COVER = 'https://fourhoi.com';
 const CATEGORIES = [
@@ -155,82 +156,109 @@ function readerPrefixes() {
     for (const item of value.split(/[,，\s]+/)) {
         let p = item.trim();
         if (!p) continue;
-        if (!/\/$/.test(p) && !/\?/.test(p)) p += '/';
-        if (!/\/$/.test(p) && !/\?/.test(p)) p += '';
+        // 拼接式前缀（无 query）补尾斜杠；query 式前缀原样保留。
+        if (!/\?/.test(p) && !/\/$/.test(p)) p += '/';
         out.push(p);
     }
     return out;
 }
 
 // 把 reader 前缀和目标地址拼成最终请求 URL。
-// r.jina.ai 支持两种写法：https://r.jina.ai/<url> 与 https://r.jina.ai/http(s)://<url>。
-// 对于以 http:// 或 https:// 结尾的前缀，去掉重复的协议头，避免拼出 r.jina.ai/http://https://…。
+// 两类前缀：① query 参数式（含 ?url= / ?quest= 等）——目标地址要 encodeURIComponent；
+//           ② 拼接式（如 r.jina.ai/）——目标地址原样拼在后面，r.jina.ai 会自动识别其中的 http(s)://。
 function readerTarget(prefix, url) {
-    const m = /^(https?:\/\/)(https?:\/\/)(.+)$/i.exec(prefix + url);
-    if (m) return m[1] + m[3];
+    if (/[?&](?:url|quest|target|q|apiurl)=?$/i.test(prefix)) return prefix + encodeURIComponent(url);
     return prefix + url;
 }
 
-// 阅读代理取页面：它自己发起请求，所以不带站点 Cookie/Referer，只要地址和返回格式。
-// 逐个 reader 尝试，全失败返回空串交给上层判断。
-function readerHtml(url) {
-    for (const prefix of readerPrefixes()) {
+// 上次成功过的 reader 前缀，优先重试（避免每次都从最慢的那个开始）。
+const READER_GOOD_KEY = 'reader_good';
+function orderedReaders() {
+    const all = readerPrefixes();
+    const good = String(saved.get(READER_GOOD_KEY) || '');
+    if (!good) return all;
+    const hit = all.find(p => p === good);
+    if (!hit) return all;
+    return [hit].concat(all.filter(p => p !== hit));
+}
+
+// 从 reader 返回的文本里提取真正的 HTML。
+function cleanReaderData(data) {
+    let out = String(data || '');
+    // allorigins 等会把 HTML 作为 JSON 字符串返回，先尝试还原。
+    if (/^\s*"/.test(out)) {
+        try { const un = JSON.parse(out); if (typeof un === 'string') out = un; } catch {}
+    }
+    // 有些 reader 在正文前加一段 `Title: …` 说明，真正文档从 `<` 开始；转义的 \u003c 也可能是 HTML 起点。
+    const head = out.search(/<|\\u003c/i);
+    if (head > 0) out = out.slice(head);
+    out = out.replace(/\\u003c/gi, '<').replace(/\\u003e/gi, '>').replace(/\\\//g, '/');
+    // reader 没穿透验证时，会把拦截页原样吐回来，这种不算成功。
+    if (CHALLENGE.test(out) && !/class=["']thumbnail|og:title|player_aaaa/i.test(out)) return '';
+    if (out.indexOf('<') < 0) return '';
+    return out;
+}
+
+// 阅读代理取页面：从自己的出口发起请求，不带站点 Cookie/Referer。
+// 逐个 reader 尝试，任一成功即记住并优先复用；全失败返回空串交给上层判断。
+function readerHtml(url, timeout) {
+    const prefixes = orderedReaders();
+    for (const prefix of prefixes) {
         try {
             const response = globalThis.req(readerTarget(prefix, url), {
                 headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'X-Return-Format': 'html', 'x-respond-with': 'html' },
-                timeout: 30000,
+                timeout: timeout || 12000,
             });
             const code = response ? response.code : 0;
-            let data = response && typeof response.content === 'string' ? response.content : '';
-            if (code < 200 || code >= 300 || !data) continue;
-            // 有些 reader 会在正文前加一段 `Title: …` 说明，真正文档从 `<` 开始。
-            if (data[0] !== '<') {
-                const head = data.indexOf('<');
-                if (head < 0) continue;
-                data = data.slice(head);
-            }
-            // reader 没穿透验证时，会把拦截页原样吐回来，这种不算成功。
-            if (CHALLENGE.test(data) && !/class=["']thumbnail|og:title|player_aaaa/i.test(data)) continue;
-            // allorigins 这类会把 HTML 当字符串转义返回，检测并还原常见形式。
-            if (/^\s*"/.test(data) && data.includes('\\u003c')) {
-                try { const un = JSON.parse(data); if (typeof un === 'string' && un.indexOf('<') >= 0) data = un; } catch {}
-            }
-            if (data && data.indexOf('<') >= 0) return data;
+            const raw = response && typeof response.content === 'string' ? response.content : '';
+            if (code < 200 || code >= 300 || !raw) continue;
+            const data = cleanReaderData(raw);
+            if (!data) continue;
+            saved.set(READER_GOOD_KEY, prefix);
+            return data;
         } catch { /* 这个 reader 失败，换下一个 */ }
     }
     return '';
 }
 
-// 直连取页面：只发一次请求，返回 {code, data} 供上层判断。
+// 直连取页面：走 App 网络栈（App 配代理即代理、没配即直连），短超时以便快速降级。
 function directHtml(url, referer) {
-    const response = globalThis.req(url, { headers: pageHeaders(referer || config.baseUrl), timeout: 20000 });
+    const response = globalThis.req(url, { headers: pageHeaders(referer || config.baseUrl), timeout: 8000 });
     const code = response ? response.code : 0;
     const data = response && typeof response.content === 'string' ? response.content : '';
     return { code, data };
 }
 
+// 直连是否值得尝试：直连连续失败时短暂跳过，避免每次都先干等 8 秒直连超时。
+const DIRECT_BAD_KEY = 'direct_bad';
+const DIRECT_BAD_TTL = 60000; // 60 秒内直连失败过就先走 reader
+function directIsBad() {
+    const t = Number(saved.get(DIRECT_BAD_KEY) || 0);
+    return t > 0 && Date.now() - t < DIRECT_BAD_TTL;
+}
+function markDirect(bad) {
+    saved.set(DIRECT_BAD_KEY, bad ? String(Date.now()) : '0');
+}
+
 // 多通道取页面：
-//   通道 1 直连（跟随 App 的网络栈——App 配代理即走代理，没配即直连，两种环境天然兼容）
-//   通道 2 多个阅读代理逐个降级（绕开 Cloudflare）
-//   通道 3 cf_clearance Cookie（在 pageHeaders 里已带上，直连通道直接用）
-// 直连被验证拦截或网络异常时自动降级到阅读代理，任一通道成功即返回。
+//   通道 1 直连（8s 短超时）——App 配代理即走代理、没配即直连，两种环境天然兼容；
+//   通道 2 多个应用层的公共 reader 代理（12s）——绕开 Cloudflare，也绕开 App 的直连/代理设置，
+//          这是「纯直连网络下也能加载」的关键。任一通道成功即返回。
+// 直连失败会自动记入短期黑名单，之后这段时间优先走 reader，避免每次都干等直连超时。
 function fetchHtml(url, options) {
     const opts = options || {};
     let direct = { code: 0, data: '' };
-    try {
-        direct = directHtml(url, opts.referer);
-    } catch { direct = { code: 0, data: '' }; }
+    if (!directIsBad()) {
+        try { direct = directHtml(url, opts.referer); } catch { direct = { code: 0, data: '' }; }
+    }
 
     const blocked = isChallenge(direct.code, direct.data);
     const usable = direct.code >= 200 && direct.code < 300 && !!direct.data && !blocked;
 
-    if (usable) return direct.data;
+    if (usable) { markDirect(false); return direct.data; }
 
-    // 明确的 404 / 401 / 403 且非验证页：先试阅读代理（换出口可能就好了），再决定是否报错。
-    if (direct.code === 404 && opts.notFoundAsEmpty) {
-        const relayed = readerHtml(url);
-        return relayed || '';
-    }
+    // 直连失败（CF 验证 / 超时 / 4xx）：记一笔，立即降级到 reader。
+    if (direct.code || !direct.code) markDirect(true);
 
     const relayed = readerHtml(url);
     if (relayed) return relayed;
@@ -238,9 +266,7 @@ function fetchHtml(url, options) {
     // 所有通道都没拿到内容。
     if (direct.code === 404) { if (opts.notFoundAsEmpty) return ''; throw new Error('请求的内容不存在'); }
     if (direct.code === 429) throw new Error('请求过于频繁，请稍后再试');
-    if (direct.code === 401 || direct.code === 403) throw new Error('站点拒绝访问（HTTP ' + direct.code + '），阅读代理也没能取回。请在源设置填写 cf_clearance Cookie 与对应 User-Agent，或换一个出口网络');
-    if (!direct.code) throw new Error('网络响应异常（直连与阅读代理均超时），请稍后重试或更换网络');
-    throw new Error('站点触发 Cloudflare 验证：直连与阅读代理都没能取回页面。请换出口网络，或在源设置填写 cf_clearance Cookie 与对应 User-Agent');
+    throw new Error('直连与所有阅读代理均未能取回页面（站点触发 Cloudflare 验证或当前网络不可达）。请在源设置填写 cf_clearance Cookie 与对应 User-Agent，或在 ext.readers 里加入你网络下可用的代理');
 }
 
 function absolute(raw, base) {
