@@ -72,15 +72,6 @@
    "timeout": 30
   },
   {
-   "key": "adult08",
-   "name": "乐播资源",
-   "type": 1,
-   "api": "https://lbapi9.com/api.php/provide/vod/",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 1
-  },
-  {
    "key": "adult09",
    "name": "鲨鱼影视",
    "type": 1,
@@ -152,15 +143,6 @@
    "filterable": 1
   },
   {
-   "key": "adult16",
-   "name": "精品资源",
-   "type": 1,
-   "api": "https://www.jingpinx.com/api.php/provide/vod/",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 1
-  },
-  {
    "key": "adult18",
    "name": "国产资源",
    "type": 3,
@@ -170,15 +152,6 @@
    "filterable": 1,
    "ext": "https://fqzy.me/api.php/provide/vod/",
    "timeout": 30
-  },
-  {
-   "key": "adult19",
-   "name": "奥斯卡",
-   "type": 1,
-   "api": "https://aosikazy1.com/api.php/provide/vod/",
-   "searchable": 1,
-   "quickSearch": 1,
-   "filterable": 1
   },
   {
    "key": "adult20",
