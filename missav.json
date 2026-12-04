@@ -1,0 +1,23 @@
+{
+ "sites": [
+  {
+   "key": "missav",
+   "name": "MissAV",
+   "type": 3,
+   "api": "https://ytzl1258.github.io/tvbox/Missav.js",
+   "searchable": 1,
+   "quickSearch": 1,
+   "filterable": 1,
+   "ext": "{\"site\":\"https://missav.live/dm247/cn\",\"readers\":\"https://r.jina.ai/,https://r.jina.ai/http://\",\"quality\":\"1080p\"}",
+   "timeout": 30
+  }
+ ],
+ "lives": [],
+ "parses": [],
+ "flags": [],
+ "rules": [],
+ "ijk": [],
+ "doh": [],
+ "wallpaper": "",
+ "warning": "MissAV：直连/代理双通道 spider（直连走App网络栈，被CF拦时自动降级多个阅读代理），m3u8直连播放"
+}
