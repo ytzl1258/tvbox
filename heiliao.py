@@ -51,9 +51,39 @@ _SESSION_AUTO, _SESSION_DIRECT = _build_sessions()
 _OPENER_AUTO = urllib.request.build_opener()                              # 跟随代理
 _OPENER_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 强制直连
 
-SITE = "https://heiliao.com"
+# 站点域名池：heiliao.com 在不少网络环境被 DNS 污染/失效，
+# 这里内置站点官方给出的可用线路，运行时探测首个能拿到影片列表的域名作为主站。
+_SITE_CANDIDATES = [
+    # 当前实测可用的官方线路（放在前面，避免每次先卡在失效域名上）
+    "https://z5ine.cbkkfckl.cc",
+    "https://0du3k.qqvmkhud.cc",
+    "https://d16nzzf8yas5n5.cloudfront.net",
+    "https://www.heiliao88.com",
+    "https://heiliao.com",   # 老域名兜底（部分网络环境仍可用）
+]
+SITE = "https://heiliao.com"   # 运行时由 _ensure_site() 更新为实际可用线路
+_SITE_READY = False
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+
+def _ensure_site():
+    """探测域名池，把 SITE 指向第一个能返回影片列表的线路（全局只做一次）。"""
+    global SITE, _SITE_READY
+    if _SITE_READY:
+        return SITE
+    for candidate in _SITE_CANDIDATES:
+        try:
+            text, _u, status = _fetch(candidate + "/", timeout=10)
+            if status == 200 and "slf-video-list-1" in text and "/archives/" in text:
+                SITE = candidate
+                _SITE_READY = True
+                return SITE
+        except Exception:
+            pass
+    _SITE_READY = True   # 全部失败也停止重试，避免每次请求都探测
+    return SITE
 
 CLASSES = [
     ("home", "首页"),
@@ -320,12 +350,14 @@ def _iter_anchors(page):
         yield page[start:k + 1], page[k + 1:end]
 
 
-def _abs(url, base=SITE + "/"):
+def _abs(url, base=None):
     if not url:
         return ""
     url = url.strip()
     if not url or any(c in url for c in " \t\r\n\\"):
         return ""
+    if base is None:
+        base = SITE + "/"
     full = urllib.parse.urljoin(base, url)
     return full if full.startswith("https://") else ""
 
@@ -382,7 +414,7 @@ class Spider:
         items, seen = [], set()
         for tag, inner in _iter_anchors(region):
             href = _abs(_attr(tag, "href"))
-            m = re.match(r"^https://heiliao\.com/archives/([1-9]\d*)/?$", href.split("?")[0].split("#")[0])
+            m = re.match(r"^https?://[^/]+/archives/([1-9]\d*)/?$", href.split("?")[0].split("#")[0])
             if not m:
                 continue
             aid = m.group(1)
@@ -433,6 +465,7 @@ class Spider:
                 "filters": {}}
 
     def homeVideoContent(self):
+        _ensure_site()
         text, _url, status = _fetch(SITE + "/")
         if status != 200:
             return {"list": []}
@@ -446,6 +479,7 @@ class Spider:
             page = max(1, int(pg))
         except Exception:
             page = 1
+        _ensure_site()
         root = "/" if tid == "home" else "/%s/" % tid
         text, _url, status = _fetch(SITE + _page_path(root, page))
         if status != 200:
@@ -461,6 +495,7 @@ class Spider:
             page = max(1, int(pg))
         except Exception:
             page = 1
+        _ensure_site()
         root = "/search/%s/" % urllib.parse.quote(key, safe="")
         text, _url, status = _fetch(SITE + _page_path(root, page))
         if status != 200 or "searchResultInput" not in text:
@@ -471,6 +506,7 @@ class Spider:
     # ---- 详情 ----
 
     def _article(self, aid):
+        _ensure_site()
         text, final_url, status = _fetch("%s/archives/%s/" % (SITE, aid))
         if status != 200:
             return None
@@ -610,6 +646,7 @@ class Spider:
     def playerContent(self, flag, ids, vipFlags=None):
         token = ids[0] if isinstance(ids, (list, tuple)) and ids else ids
         token = str(token or "")
+        _ensure_site()
         aid, _, vid = token.partition(":")
         header = {"User-Agent": UA, "Referer": "%s/archives/%s/" % (SITE, aid), "Origin": SITE}
         empty = {"parse": 0, "url": "", "header": json.dumps(header)}
@@ -632,6 +669,7 @@ class Spider:
     # ---- 封面解密代理 ----
 
     def localProxy(self, param):
+        _ensure_site()
         u = param.get("url", "") if isinstance(param, dict) else ""
         if not u:
             return [403, "text/plain", b"", None]
