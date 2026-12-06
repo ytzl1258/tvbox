@@ -98,6 +98,27 @@ CLASSES = [
     ("qqqw", "全球奇闻"),
 ]
 
+# 首页/分类里的非影片功能入口（投稿、求瓜、FAQ、招募等），它们是 /archives/ 链接会被当成影片抓进来，需过滤掉。
+# 标题来自 _clean() 后已是明文中文，这里同时列出明文和 \uXXXX 形式以兼容两种来源。
+_JUNK_TITLES = ("我要投稿", "我要求瓜", "常见问题", "原创招募")
+
+
+def _is_junk_title(title):
+    if not title:
+        return True
+    for bad in _JUNK_TITLES:
+        if bad in title:
+            return True
+    # 兼容 HTML 里是 \uXXXX 转义、_clean 未解码的情况
+    try:
+        decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), title)
+        for bad in _JUNK_TITLES:
+            if bad in decoded:
+                return True
+    except Exception:
+        pass
+    return False
+
 # 站点公开封面的 AES-CBC 参数（与原站网页渲染所用一致）
 _COVER_KEY = bytes.fromhex("66356439363564663735333336323730")
 _COVER_IV = bytes.fromhex("39376236303339346162633266626531")
@@ -426,7 +447,7 @@ class Spider:
             img_tag = imgm.group(0) if imgm else ""
             if not title and img_tag:
                 title = _clean(_attr(img_tag, "alt"))
-            if not title:
+            if not title or _is_junk_title(title):
                 continue
             cover = _abs(_attr(img_tag, "z-image-loader-url")) or \
                 _abs(_attr(img_tag, "x-image-loader-url")) or _abs(_attr(img_tag, "src"))
