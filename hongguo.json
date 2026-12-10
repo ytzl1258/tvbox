@@ -1,0 +1,15 @@
+{
+  "sites": [
+    {
+      "key": "hongguo",
+      "name": "红果短剧",
+      "type": 3,
+      "api": "https://ytzl1258.github.io/tvbox/hongguo.js",
+      "ext": "",
+      "searchable": 1,
+      "quickSearch": 0,
+      "filterable": 1,
+      "changeable": 0
+    }
+  ]
+}
